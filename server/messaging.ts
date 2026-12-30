@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Db, Row } from "./db.ts";
-import { appUrl, sha, token } from "./lib.ts";
-import { addDays, dayIn, fmtDay, fmtTime, money } from "../shared/core.ts";
+import { appUrl, sha, token, track } from "./lib.ts";
+import { addDays, dayIn, fillTemplate, fmtDay, money, TEMPLATES, timeIn, whenText, zoned, type TemplateKey } from "../shared/core.ts";
 
 /**
  * Customer messages. Everything is written to `messages` first, then delivered through
@@ -54,42 +54,91 @@ export async function send(db: Db, m: Outgoing): Promise<Row | null> {
 export const notify = (db: Db, m: Omit<Outgoing, "channel">) =>
   send(db, { ...m, channel: m.customer.sms_ok && m.customer.phone ? "sms" : "email" });
 
-export async function jobNotice(db: Db, jobId: string, kind: "scheduled" | "en_route" | "reminder" | "completed") {
+const firstName = (n: string) => n.trim().split(/\s+/)[0] ?? "";
+/** The company's wording for a message, or null when they turned it off. */
+function template(company: Row, key: TemplateKey, v: Record<string, string>) {
+  const own = company.templates?.[key] ?? {};
+  if (own.on === false) return null;
+  const all = { company: company.name, phone: company.phone, call: company.phone ? `Questions? Call ${company.phone}.` : "", ...v };
+  return { subject: fillTemplate(TEMPLATES[key].subject, all), body: fillTemplate(own.text || TEMPLATES[key].text, all) };
+}
+const OFF: Row = { status: "off" };
+
+const reviewLink = async (db: Db, jobId: string) =>
+  `${appUrl()}/r/${(await db.query("UPDATE jobs SET review_token=COALESCE(review_token,$2) WHERE id=$1 RETURNING review_token", [jobId, token()]))[0].review_token}`;
+const wantsReview = (company: Row, customer: Row) => !customer.tags.some((t: string) => t.toLowerCase() === company.review_skip_tag.trim().toLowerCase());
+
+export async function jobNotice(db: Db, jobId: string, kind: "scheduled" | "en_route" | "reminder" | "completed" | "canceled" | "review") {
   const [j] = await db.query("SELECT * FROM jobs WHERE id=$1", [jobId]);
   if (!j) return null;
   const [company] = await db.query("SELECT * FROM companies WHERE id=$1", [j.company_id]);
   const [customer] = await db.query("SELECT * FROM customers WHERE id=$1", [j.customer_id]);
-  const techs = await db.query(
-    "SELECT u.name FROM job_techs t JOIN users u ON u.id=t.user_id WHERE t.job_id=$1 ORDER BY u.name", [jobId]);
-  const who = techs.map((t) => t.name.split(" ")[0]).join(" and ") || "Our technician";
-  const when = j.start_at ? `${fmtDay(dayIn(j.start_at, company.timezone))} at ${fmtTime(j.start_at, company.timezone)}` : "";
-  const call = company.phone ? ` Questions? Call ${company.phone}.` : "";
-  let review = "";
-  if (kind === "completed") {
-    const [r] = await db.query("UPDATE jobs SET review_token=COALESCE(review_token,$2) WHERE id=$1 RETURNING review_token", [jobId, token()]);
-    review = ` How did we do? ${appUrl()}/r/${r.review_token}`;
+  const techs = await db.query("SELECT u.name FROM job_techs t JOIN users u ON u.id=t.user_id WHERE t.job_id=$1 ORDER BY u.name", [jobId]);
+  const v: Record<string, string> = {
+    customer: firstName(customer.name), job: j.title, tech: techs.map((t) => firstName(t.name)).join(" and ") || "Our technician",
+    when: j.start_at ? whenText(j.start_at, j.arrival_minutes, company.timezone) : "",
+  };
+  let m = template(company, kind, kind === "review" ? { ...v, link: await reviewLink(db, jobId) } : v);
+  if (kind === "completed" && company.review_when === "finished" && wantsReview(company, customer)) {
+    const ask = template(company, "review", { ...v, link: await reviewLink(db, jobId) });
+    if (ask) m = m ? { ...m, body: `${m.body} ${ask.body}` } : ask;
   }
-  const t = {
-    scheduled: ["Your appointment is scheduled", `${company.name}: you're on our schedule for ${j.title}, ${when}.${call}`],
-    reminder: ["Reminder: upcoming appointment", `${company.name}: a reminder that we'll see you ${when} for ${j.title}.${call}`],
-    en_route: ["We're on our way", `${company.name}: ${who} is heading to you now for ${j.title}.${call}`],
-    completed: ["Thanks for having us", `${company.name}: ${j.title} is finished. Thank you!${review}`],
-  }[kind];
-  return notify(db, { company, customer, jobId, subject: t[0], body: t[1] });
+  return m ? notify(db, { company, customer, jobId, ...m }) : OFF;
 }
 
-export async function docNotice(db: Db, kind: "estimate" | "invoice", doc: Row) {
+export async function docNotice(db: Db, kind: "estimate" | "invoice" | "receipt", doc: Row, amount?: number) {
   const [company] = await db.query("SELECT * FROM companies WHERE id=$1", [doc.company_id]);
   const [customer] = await db.query("SELECT * FROM customers WHERE id=$1", [doc.customer_id]);
-  const link = `${appUrl()}/${kind === "estimate" ? "e" : "i"}/${doc.token}`;
-  const body = kind === "estimate"
-    ? `${company.name} sent you an estimate for ${doc.title}${doc.options.length > 1 ? ` with ${doc.options.length} options to choose from` : `: ${money(doc.total)}`}. Review and approve it here: ${link}`
-    : `${company.name} sent you an invoice for ${doc.title}. Balance: ${money(doc.total - doc.paid)}, due ${fmtDay(doc.due_on)}. View it here: ${link}`;
-  const subject = `${kind === "estimate" ? "Estimate" : "Invoice"} #${doc.number} from ${company.name}`;
+  const m = template(company, kind, {
+    customer: firstName(customer.name), job: doc.title, link: `${appUrl()}/${kind === "estimate" ? "e" : "i"}/${doc.token}`,
+    total: kind === "estimate" && doc.options.length > 1 ? `${doc.options.length} options to choose from` : money(amount ?? doc.total),
+    balance: kind === "estimate" ? "" : money(doc.total - doc.paid), due: kind === "estimate" ? "" : fmtDay(doc.due_on),
+  });
+  if (!m) return OFF;
+  const subject = `${m.subject} (#${doc.number})`;
   // Documents go by email when there is one, since people file them.
   return customer.email
-    ? send(db, { company, customer, jobId: doc.job_id, channel: "email", subject, body })
-    : notify(db, { company, customer, jobId: doc.job_id, subject, body });
+    ? send(db, { company, customer, jobId: doc.job_id, channel: "email", subject, body: m.body })
+    : notify(db, { company, customer, jobId: doc.job_id, subject, body: m.body });
+}
+
+/** After an invoice is paid off, asks for a review if the company does that at payment. Once per job. */
+export async function reviewAfterPayment(db: Db, invoiceId: string) {
+  const [i] = await db.query(`SELECT i.job_id, cu.tags, co.review_skip_tag FROM invoices i JOIN jobs j ON j.id=i.job_id JOIN customers cu ON cu.id=i.customer_id JOIN companies co ON co.id=i.company_id
+    WHERE i.id=$1 AND NOT i.part AND i.paid>=i.total AND j.status='completed' AND j.review_token IS NULL AND co.review_when='paid'`, [invoiceId]);
+  return i && wantsReview(i, i) ? jobNotice(db, i.job_id, "review") : null;
+}
+
+/** Answers a new request straight away. Whoever filled in the public form chose the name, so only letters from it are repeated back. */
+export async function autoReply(db: Db, companyId: string, to: { name: string; email: string; phone: string; sms_ok: boolean }) {
+  const [company] = await db.query("SELECT * FROM companies WHERE id=$1", [companyId]);
+  const m = template(company, "auto_reply", { customer: firstName(to.name).replace(/[^\p{L}'-]/gu, "").slice(0, 30) || "there" });
+  if (!m) return "off";
+  const channel = to.email ? "email" : to.sms_ok && to.phone ? "sms" : null;
+  if (!channel) return "no_contact";
+  return (await deliver({ company, customer: to, channel, ...m }, channel === "email" ? to.email : to.phone, token()).catch(() => ({ status: "failed" }))).status;
+}
+
+/** Monday morning summary of last week, emailed to owners who asked for it. */
+export async function sendRecaps(db: Db, now = new Date()) {
+  if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) return 0;
+  let n = 0;
+  for (const c of await db.query("SELECT * FROM companies WHERE recap_enabled")) {
+    const today = dayIn(now, c.timezone);
+    if (new Date(`${today}T00:00:00Z`).getUTCDay() !== 1 || Number(timeIn(now, c.timezone).slice(0, 2)) < 7) continue;
+    if (!(await db.query("UPDATE companies SET recap_sent_on=$2 WHERE id=$1 AND recap_sent_on IS DISTINCT FROM $2::date RETURNING id", [c.id, today])).length) continue;
+    const p = [c.id, zoned(addDays(today, -7), "00:00", c.timezone), zoned(today, "00:00", c.timezone)];
+    const [w] = await db.query(`SELECT count(*)::int AS jobs, COALESCE(sum(subtotal-discount),0)::float8 AS revenue,
+      (SELECT COALESCE(sum(amount),0)::float8 FROM payments WHERE company_id=$1 AND received_at>=$2 AND received_at<$3) AS collected,
+      (SELECT count(*)::int FROM leads WHERE company_id=$1 AND created_at>=$2 AND created_at<$3) AS leads,
+      (SELECT count(*)::int FROM jobs WHERE company_id=$1 AND status='scheduled' AND start_at>=$3 AND start_at<$3+interval '7 days') AS ahead
+      FROM jobs WHERE company_id=$1 AND status='completed' AND completed_at>=$2 AND completed_at<$3`, p);
+    const body = `Last week at ${c.name}:\n\nJobs finished: ${w.jobs}\nWork completed: ${money(w.revenue)} before tax\nPayments received: ${money(w.collected)}\nNew leads: ${w.leads}\n\nJobs booked this week: ${w.ahead}\n\n${appUrl()}/reports`;
+    for (const o of await db.query("SELECT email FROM users WHERE company_id=$1 AND role='owner' AND active", [c.id])) {
+      await deliver({ company: c, customer: o, channel: "email", subject: "Your week in review", body }, o.email, sha(`${c.id}${today}${o.email}`)).catch((e) => console.error("Recap failed:", e.message)); n++;
+    }
+  }
+  return n;
 }
 
 /** Reminds customers of tomorrow's jobs. The UPDATE claims each job so instances never double-send. */
@@ -126,6 +175,8 @@ export async function receiveSms(db: Db, p: Record<string, string>) {
   if (["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"].includes(word)) {
     await db.query(`UPDATE customers SET sms_ok=false WHERE ${last10("phone")}=$1`, [digits]);
   }
-  if (m) await db.query(`INSERT INTO messages (company_id, customer_id, channel, recipient, body, status, inbound, external_id)
-    VALUES ($1,$2,'sms',$3,$4,'received',true,$5) ON CONFLICT (external_id) DO NOTHING`, [m.company_id, m.customer_id, p.From, (p.Body ?? "").slice(0, 4000), p.MessageSid]);
+  if (!m) return;
+  const got = await db.query(`INSERT INTO messages (company_id, customer_id, channel, recipient, body, status, inbound, external_id)
+    VALUES ($1,$2,'sms',$3,$4,'received',true,$5) ON CONFLICT (external_id) DO NOTHING RETURNING (SELECT name FROM customers WHERE id=$2) AS name`, [m.company_id, m.customer_id, p.From, (p.Body ?? "").slice(0, 4000), p.MessageSid]);
+  if (got.length) await track(db, m.company_id, null, `${got[0].name} sent a text`, `/customers/${m.customer_id}`, { alert: true });
 }

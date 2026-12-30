@@ -220,8 +220,6 @@ CREATE TABLE IF NOT EXISTS invoices (
   FOREIGN KEY (company_id, customer_id) REFERENCES customers(company_id, id),
   FOREIGN KEY (company_id, job_id) REFERENCES jobs(company_id, id)
 );
--- A job has at most one live invoice, so a double click can't bill twice.
-CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_per_job ON invoices(job_id) WHERE status <> 'void';
 
 CREATE TABLE IF NOT EXISTS payments (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -278,3 +276,146 @@ CREATE TABLE IF NOT EXISTS messages (
   FOREIGN KEY (company_id, job_id) REFERENCES jobs(company_id, id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS messages_customer ON messages(company_id, customer_id, created_at);
+
+-- ---------- Added after the first release. Existing databases get these on the next start. ----------
+ALTER TABLE companies
+  ADD COLUMN IF NOT EXISTS goal bigint NOT NULL DEFAULT 0, -- revenue goal for the year, cents
+  ADD COLUMN IF NOT EXISTS arrival_minutes int NOT NULL DEFAULT 0, -- 0 exact time, -1 any time that day
+  ADD COLUMN IF NOT EXISTS work_days jsonb NOT NULL DEFAULT '[1,2,3,4,5,6]', -- 0 is Sunday
+  ADD COLUMN IF NOT EXISTS booking_mode text NOT NULL DEFAULT 'request' CHECK (booking_mode IN ('request','instant')),
+  ADD COLUMN IF NOT EXISTS review_when text NOT NULL DEFAULT 'finished' CHECK (review_when IN ('finished','paid','off')),
+  ADD COLUMN IF NOT EXISTS review_skip_tag text NOT NULL DEFAULT 'No review request',
+  ADD COLUMN IF NOT EXISTS templates jsonb NOT NULL DEFAULT '{}', -- {event: {on, text}}, only what differs from the defaults
+  ADD COLUMN IF NOT EXISTS doc_options jsonb NOT NULL DEFAULT '{}';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at timestamptz, ADD COLUMN IF NOT EXISTS seen_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS tags jsonb NOT NULL DEFAULT '[]', ADD COLUMN IF NOT EXISTS portal_token text UNIQUE;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS tags jsonb NOT NULL DEFAULT '[]', ADD COLUMN IF NOT EXISTS arrival_minutes int NOT NULL DEFAULT 0;
+ALTER TABLE catalog ADD COLUMN IF NOT EXISTS duration_minutes int NOT NULL DEFAULT 120;
+ALTER TABLE plans ADD COLUMN IF NOT EXISTS interval_unit text NOT NULL DEFAULT 'month' CHECK (interval_unit IN ('week','month'));
+ALTER TABLE estimates ADD COLUMN IF NOT EXISTS signature text;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS part boolean NOT NULL DEFAULT false; -- a deposit or progress bill
+-- One live final invoice per job, so a double click can't bill twice. Part invoices can sit beside it.
+DROP INDEX IF EXISTS invoices_one_per_job;
+CREATE UNIQUE INDEX IF NOT EXISTS invoices_one_final ON invoices(job_id) WHERE status <> 'void' AND NOT part;
+
+CREATE TABLE IF NOT EXISTS events ( -- calendar time that isn't a job: meetings, time off, supply runs
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  title text NOT NULL,
+  notes text NOT NULL DEFAULT '',
+  start_at timestamptz NOT NULL,
+  end_at timestamptz NOT NULL CHECK (end_at > start_at),
+  UNIQUE (company_id, id)
+);
+CREATE INDEX IF NOT EXISTS events_when ON events(company_id, start_at);
+CREATE TABLE IF NOT EXISTS event_people (
+  company_id uuid NOT NULL,
+  event_id uuid NOT NULL,
+  user_id uuid NOT NULL,
+  PRIMARY KEY (event_id, user_id),
+  FOREIGN KEY (company_id, event_id) REFERENCES events(company_id, id) ON DELETE CASCADE,
+  FOREIGN KEY (company_id, user_id) REFERENCES users(company_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS leads (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  email text NOT NULL DEFAULT '',
+  phone text NOT NULL DEFAULT '',
+  sms_ok boolean NOT NULL DEFAULT false,
+  source text NOT NULL DEFAULT '',
+  notes text NOT NULL DEFAULT '',
+  value int NOT NULL DEFAULT 0,
+  stage text NOT NULL DEFAULT 'new' CHECK (stage IN ('new','contacted','quoted','won','lost')),
+  customer_id uuid,
+  reply_status text, -- outcome of the automatic reply
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, id),
+  FOREIGN KEY (company_id, customer_id) REFERENCES customers(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS leads_company ON leads(company_id, stage, created_at);
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  title text NOT NULL,
+  notes text NOT NULL DEFAULT '',
+  due_on date,
+  assignee_id uuid,
+  customer_id uuid,
+  job_id uuid,
+  created_by uuid,
+  done_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (company_id, assignee_id) REFERENCES users(company_id, id),
+  FOREIGN KEY (company_id, customer_id) REFERENCES customers(company_id, id),
+  FOREIGN KEY (company_id, job_id) REFERENCES jobs(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS tasks_company ON tasks(company_id, done_at);
+
+CREATE TABLE IF NOT EXISTS time_entries (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL,
+  user_id uuid NOT NULL,
+  job_id uuid,
+  start_at timestamptz NOT NULL,
+  end_at timestamptz CHECK (end_at > start_at),
+  edited_by uuid,
+  FOREIGN KEY (company_id, user_id) REFERENCES users(company_id, id),
+  FOREIGN KEY (company_id, job_id) REFERENCES jobs(company_id, id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS time_one_open ON time_entries(user_id) WHERE end_at IS NULL;
+CREATE INDEX IF NOT EXISTS time_when ON time_entries(company_id, start_at);
+
+CREATE TABLE IF NOT EXISTS photos ( -- the browser shrinks these first, so they fit in the database
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  job_id uuid,
+  booking_id uuid REFERENCES bookings(id) ON DELETE CASCADE,
+  label text NOT NULL DEFAULT 'other' CHECK (label IN ('before','after','other')),
+  mime text NOT NULL,
+  data text NOT NULL, -- base64
+  user_id uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (company_id, id),
+  FOREIGN KEY (company_id, job_id) REFERENCES jobs(company_id, id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS photos_job ON photos(job_id);
+CREATE INDEX IF NOT EXISTS photos_company ON photos(company_id);
+
+CREATE TABLE IF NOT EXISTS checklists (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  steps jsonb NOT NULL DEFAULT '[]' -- [{text, required}]
+);
+
+CREATE TABLE IF NOT EXISTS expenses (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  job_id uuid,
+  user_id uuid,
+  amount int NOT NULL CHECK (amount > 0),
+  category text NOT NULL DEFAULT '',
+  note text NOT NULL DEFAULT '',
+  spent_on date NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (company_id, job_id) REFERENCES jobs(company_id, id)
+);
+CREATE INDEX IF NOT EXISTS expenses_when ON expenses(company_id, spent_on);
+
+CREATE TABLE IF NOT EXISTS activity (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  user_id uuid, -- who did it; null for customers and automatic work
+  text text NOT NULL,
+  link text NOT NULL DEFAULT '',
+  alert boolean NOT NULL DEFAULT false, -- also shown to the office as a notification
+  for_user uuid, -- or to this one person
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS activity_company ON activity(company_id, created_at);
+
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS reply_status text;
+ALTER TABLE companies ADD COLUMN IF NOT EXISTS recap_enabled boolean NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS recap_sent_on date;

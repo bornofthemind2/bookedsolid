@@ -104,4 +104,8 @@ export const logEvent = (q: Q, companyId: string, jobId: string, userId: string 
   q.query("INSERT INTO job_events (company_id, job_id, user_id, kind, body) VALUES ($1,$2,$3,$4,$5)",
     [companyId, jobId, userId, kind, body]);
 
+/** Adds to the company's activity feed. `alert` also notifies the office; `for` notifies one person instead. */
+export const track = (q: Q, companyId: string, userId: string | null, text: string, link = "", o: { alert?: boolean; for?: string } = {}) =>
+  q.query("INSERT INTO activity (company_id, user_id, text, link, alert, for_user) VALUES ($1,$2,$3,$4,$5,$6)", [companyId, userId, text.slice(0, 300), link, !!o.alert, o.for ?? null]);
+
 export const appUrl = () => (process.env.APP_URL ?? process.env.RENDER_EXTERNAL_URL ?? "http://localhost:5173").replace(/\/$/, "");

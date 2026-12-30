@@ -86,6 +86,8 @@ const ICONS: Record<string, string> = {
   "/estimates": "M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7zM14 3v4h4M9 13h6M9 17h4", "/invoices": "M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM8 8h8M8 12h8M8 16h4",
   "/plans": "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2", "/price-book": "M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM8 8h7M8 12h5",
   "/reviews": "M12 3.5 13.9 9l5.6 1.9-5.6 1.9L12 18.3l-1.9-5.5L4.5 10.9 10.1 9z", "/reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  "/leads": "M4 5h16l-6 7.5V19l-4 2v-8.5z", "/tasks": "M4 6.5 6 8.5 9.5 5M4 16.5l2 2 3.5-3.5M13 7h7M13 17h7", "/time": "M12 6a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM12 10v4l2.5 1.5M9.5 2.5h5",
+  "/money": "M3 6h18v12H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6 9v6M18 9v6", "/activity": "M3 12h4l3-8 4 16 3-8h4",
   "/settings": "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1",
 };
 export const NavIcon = ({ to }: { to: string }) => <svg className="ni" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[to]} /></svg>;

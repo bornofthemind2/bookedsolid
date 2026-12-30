@@ -1,6 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Db, Row } from "./db.ts";
-import { appUrl, HttpError } from "./lib.ts";
+import { appUrl, HttpError, track } from "./lib.ts";
+import { reviewAfterPayment } from "./messaging.ts";
+import { money } from "../shared/core.ts";
 
 /**
  * Stripe Connect. Each company links its own Stripe account and customers pay that
@@ -81,13 +83,16 @@ export async function handleEvent(db: Db, ev: any) {
     await db.tx(async (q) => {
       // The account check stops one connected account from marking another's invoice paid.
       const [inv] = await q.query(
-        `SELECT i.id, i.company_id FROM invoices i JOIN companies c ON c.id=i.company_id
+        `SELECT i.id, i.company_id, i.number FROM invoices i JOIN companies c ON c.id=i.company_id
          WHERE i.id::text=$1 AND c.stripe_account_id=$2 FOR UPDATE OF i`, [o.metadata.invoice_id, ev.account]);
       if (!inv) return;
       const added = await q.query(
         `INSERT INTO payments (company_id, invoice_id, amount, method, external_id) VALUES ($1,$2,$3,'online',$4)
          ON CONFLICT (external_id) DO NOTHING RETURNING id`, [inv.company_id, inv.id, o.amount_total, o.payment_intent ?? o.id]);
-      if (added.length) await q.query("UPDATE invoices SET paid = paid + $2 WHERE id=$1", [inv.id, o.amount_total]);
+      if (!added.length) return;
+      await q.query("UPDATE invoices SET paid = paid + $2 WHERE id=$1", [inv.id, o.amount_total]);
+      await track(q, inv.company_id, null, `Invoice #${inv.number}: ${money(o.amount_total)} paid online`, `/invoices/${inv.id}`, { alert: true });
     });
+    await reviewAfterPayment(db, o.metadata.invoice_id).catch((e) => console.error("Review request failed:", e));
   }
 }

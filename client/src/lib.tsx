@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Mark } from "./motion.tsx";
 import { calcTotals, lineTotal, money, type JobStatus, type LineItem } from "../../shared/core.ts";
 
@@ -25,12 +25,16 @@ export function useApi<T = any>(path: string | null) {
     try { const d = await api<T>(path); if (n === seq.current) { setData(d); setError(null); } }
     catch (e) { if (n === seq.current) setError(e as ApiError); }
   }, [path]);
-  useEffect(() => { reload(); return () => { seq.current++; }; }, [reload]);
+  useEffect(() => { reload(); addEventListener("bs:changed", reload); return () => { seq.current++; removeEventListener("bs:changed", reload); }; }, [reload]);
   return { data, error, reload };
 }
 
-export type Session = { user: Obj; company: Obj; services: Obj; app_url: string; new_bookings: number; unread: number };
-export const Ctx = createContext<{ s: Session; refresh: () => Promise<void>; toast: (m: string) => void }>(null!);
+/** Tells every list on screen to load again, for things created from the top bar. */
+export const changed = () => dispatchEvent(new Event("bs:changed"));
+
+export type Session = { user: Obj; company: Obj; services: Obj; app_url: string; new_bookings: number; new_leads: number; unread: number; alerts: number; clock: Obj | null };
+export type CreateKind = "job" | "customer" | "lead" | "task" | "event" | "expense";
+export const Ctx = createContext<{ s: Session; refresh: () => Promise<void>; toast: (m: string) => void; create: (kind: CreateKind, preset?: Obj) => void }>(null!);
 export const useSession = () => useContext(Ctx);
 
 /** Runs an action with a busy flag; failures land in `error`, or a toast when used without a form. */
@@ -53,6 +57,7 @@ export const onSubmit = (fn: () => void) => (e: FormEvent) => { e.preventDefault
 export const sentNote = (m: Obj | null | undefined) =>
   !m ? "No message sent: this customer has no email or texting consent."
     : m.status === "sent" ? `${m.channel === "sms" ? "Text" : "Email"} sent to ${m.recipient}.`
+    : m.status === "off" ? "Saved. That message is turned off in Settings, so nothing was sent."
     : m.status === "failed" ? `Saved, but the message to ${m.recipient} failed to send.`
     : "Saved. No message went out because email and texting aren't set up yet.";
 
@@ -168,7 +173,7 @@ export const Foot = ({ busy, label, onClose }: { busy: boolean; label: string; o
   <div className="row"><button className="btn go" disabled={busy}>{label}</button><button type="button" className="btn" onClick={onClose}>Cancel</button></div>;
 
 export function CustomerForm({ customer, onClose, onSaved }: { customer?: Obj; onClose: () => void; onSaved: (c: Obj) => void }) {
-  const [c, setC] = useState<Obj>(customer ?? { name: "", business: "", email: "", phone: "", sms_ok: false, notes: "", source: "" });
+  const [c, setC] = useState<Obj>(customer ?? { name: "", business: "", email: "", phone: "", sms_ok: false, notes: "", source: "", tags: [] });
   const [a, setA] = useState<Obj>(noAddress); const { busy, error, run } = useAction();
   const set = (p: Obj) => setC({ ...c, ...p });
   return <Modal title={customer ? "Edit customer" : "New customer"} onClose={onClose}><form onSubmit={onSubmit(() => run(async () =>
@@ -177,6 +182,7 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer?: Obj; o
       <F label="Phone"><input type="tel" value={c.phone} onChange={(e) => set({ phone: e.target.value })} /></F><F label="Email"><input type="email" value={c.email} onChange={(e) => set({ email: e.target.value })} /></F></div>
     <Check label="Customer agreed to receive text messages" checked={c.sms_ok} onChange={(sms_ok) => set({ sms_ok })} />
     {!customer && <AddressFields a={a} set={(p) => setA({ ...a, ...p })} />}
+    <TagInput tags={c.tags ?? []} onChange={(tags) => set({ tags })} />
     <F label="How they found you"><input value={c.source} onChange={(e) => set({ source: e.target.value })} /></F>
     <F label="Private notes"><textarea value={c.notes} onChange={(e) => set({ notes: e.target.value })} /></F>
     <Err>{error}</Err><Foot busy={busy} label={customer ? "Save changes" : "Add customer"} onClose={onClose} /></form></Modal>;
@@ -186,3 +192,59 @@ export function CopyLink({ url, label = "Copy customer link" }: { url: string; l
   const { toast } = useSession();
   return <button type="button" className="btn" onClick={() => navigator.clipboard.writeText(url).then(() => toast("Link copied."), () => prompt("Copy this link:", url))}>{label}</button>;
 }
+
+// ---------- Tags ----------
+export const Tags = ({ tags }: { tags?: string[] }) => <>{tags?.map((t) => <span className="tag chip" key={t}>{t}</span>)}</>;
+export function TagInput({ tags, onChange }: { tags: string[]; onChange: (t: string[]) => void }) {
+  const { data: known } = useApi<string[]>("/tags"); const [text, setText] = useState(""); const id = useId();
+  const add = (raw: string) => { const x = raw.replace(/,/g, "").trim().slice(0, 40); setText(""); if (x && !tags.some((t) => t.toLowerCase() === x.toLowerCase())) onChange([...tags, x].slice(0, 12)); };
+  return <div className="stack" style={{ gap: 6 }}><F label="Tags"><input list={id} value={text} placeholder="VIP, Membership, Rental. Press Enter to add" onChange={(e) => (e.target.value.includes(",") || (!(e.nativeEvent as InputEvent).inputType?.startsWith("insertText") && known?.includes(e.target.value)) ? add(e.target.value) : setText(e.target.value))}
+    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(text); } }} onBlur={() => add(text)} /></F><datalist id={id}>{known?.map((t) => <option key={t} value={t} />)}</datalist>
+    {tags.length > 0 && <div className="row" style={{ gap: 6 }}>{tags.map((t) => <button type="button" className="tag chip" key={t} aria-label={`Remove tag ${t}`} onClick={() => onChange(tags.filter((x) => x !== t))}>{t} ✕</button>)}</div>}</div>;
+}
+
+// ---------- Checklists ----------
+export type Step = { text: string; required?: boolean; done?: boolean };
+export function StepsEditor({ steps, onChange, saved }: { steps: Step[]; onChange: (s: Step[]) => void; saved?: boolean }) {
+  const { data: lists } = useApi<Obj[]>(saved ? "/checklists" : null); const set = (n: number, p: Partial<Step>) => onChange(steps.map((x, i) => (i === n ? { ...x, ...p } : x)));
+  return <div className="stack" style={{ gap: 8 }}>
+    {steps.map((x, n) => <div className="step" key={n}><input aria-label={`Step ${n + 1}`} value={x.text} placeholder="Shut off water" autoFocus={!x.text && n === steps.length - 1 && n > 0} onChange={(e) => set(n, { text: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onChange([...steps, { text: "" }]); } }} />
+      <Check label="Required" checked={!!x.required} onChange={(required) => set(n, { required })} /><button type="button" className="btn quiet sm" aria-label={`Remove step ${n + 1}`} onClick={() => onChange(steps.filter((_, i) => i !== n))}>✕</button></div>)}
+    <div className="row"><button type="button" className="btn" onClick={() => onChange([...steps, { text: "" }])}>Add step</button>
+      {saved && !!lists?.length && <select aria-label="Add a saved checklist" style={{ width: 230 }} value="" onChange={(e) => { const l = lists.find((x) => x.id === e.target.value); if (l) onChange([...steps.filter((x) => x.text.trim()), ...l.steps.map((x: Step) => ({ ...x, done: false }))]); }}><option value="">Add a saved checklist…</option>{lists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>}</div></div>;
+}
+
+// ---------- Photos ----------
+/** Shrinks a photo in the browser, so a 5 MB phone picture becomes a few hundred KB before it is sent. */
+export async function shrink(file: File, side = 1600, max = 640_000): Promise<string> {
+  const img = await createImageBitmap(file).catch(() => { throw new Error(`${file.name} isn't a photo this browser can open.`); });
+  const c = document.createElement("canvas");
+  for (let edge = side, q = 0.82; ; edge *= 0.8, q -= 0.06) {
+    const k = Math.min(1, edge / Math.max(img.width, img.height)); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+    const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const b64 = c.toDataURL("image/jpeg", Math.max(0.5, q)).split(",")[1];
+    if (b64.length * 0.75 < max || edge < 500) { img.close(); return b64; }
+  }
+}
+export function PhotoButton({ label, onPick, multiple, className = "btn", disabled }: { label: string; onPick: (f: File[]) => void; multiple?: boolean; className?: string; disabled?: boolean }) {
+  return <label className={`${className} file`}><input type="file" accept="image/*" multiple={multiple} disabled={disabled} onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; if (f.length) onPick(f); }} />{label}</label>;
+}
+
+// ---------- Small pieces ----------
+/** A button that opens a small menu. Closes on a choice, Escape, or a click elsewhere. */
+export function Menu({ label, className = "btn", title, children }: { label: ReactNode; className?: string; title?: string; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false); const ref = useRef<HTMLDivElement>(null); const btn = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: Event) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); }, key = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); btn.current?.focus(); } };
+    document.addEventListener("pointerdown", away); document.addEventListener("focusin", away); document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("focusin", away); document.removeEventListener("keydown", key); };
+  }, [open]);
+  return <div className="menu" ref={ref}><button type="button" ref={btn} className={className} aria-expanded={open} title={title} aria-label={title} onClick={() => setOpen(!open)}>{label}</button>{open && <div className="pop">{children(() => setOpen(false))}</div>}</div>;
+}
+/** Ranked bars with the value written beside each one. */
+export function Bars({ rows, format = money, empty }: { rows: { key: string; label: ReactNode; value: number; note?: string }[]; format?: (n: number) => string; empty: string }) {
+  const max = Math.max(1, ...rows.map((x) => x.value)); if (!rows.length) return <p className="muted">{empty}</p>;
+  return <ul className="plain bars">{rows.map((x) => <li key={x.key}><span className="bl">{x.label}</span><span className="bt"><i style={{ width: `${Math.max(0, x.value / max) * 100}%` }} /></span><span className="bv num">{format(x.value)}{x.note && <small className="muted"> {x.note}</small>}</span></li>)}</ul>;
+}
+export const hm = (ms: number) => { const m = Math.max(0, Math.round(ms / 60_000)); return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`; };

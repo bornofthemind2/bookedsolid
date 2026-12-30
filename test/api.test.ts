@@ -128,7 +128,7 @@ test("customer picks an estimate option, signs, and it becomes one job", async (
   const tok = (await owner.get(`/api/estimates/${e.id}`)).body.token;
   const pub = (await request(app).get(`/api/public/estimates/${tok}`).expect(200)).body;
   expect(JSON.stringify(pub)).not.toContain('"cost"');
-  const sign = (option: number, total: number) => request(app).post(`/api/public/estimates/${tok}`).send({ decision: "approved", signed_name: "Sam", option, total });
+  const sign = (option: number, total: number) => request(app).post(`/api/public/estimates/${tok}`).send({ decision: "approved", signed_name: "Sam", option, total, consent: true });
   await sign(1, 1).expect(409); // price differs from what was shown
   await sign(1, 33_000).expect(200);
   await sign(0, 11_000).expect(409);

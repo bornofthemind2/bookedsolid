@@ -47,5 +47,21 @@ await job(2, "Outdoor spigot repair", [li(3)], [addDays(today, 1), "09:00", "10:
 const options = [{ name: "Standard gas", items: [li(4), li(3, 4)] }, { name: "High-efficiency heat pump", items: [li(5), li(3, 6)] }]; const e1 = await post("/estimates", { customer_id: cu[1].id, address_id: cu[1].address, title: "Water heater replacement", message: "Both options include removal of the old unit and a one-year labor warranty.", options, expires_on: addDays(today, 30) }); await post(`/estimates/${e1.id}/send`);
 await post("/plans", { customer_id: cu[3].id, address_id: cu[3].address, name: "Quarterly drain maintenance", interval_months: 3, items: [li(0)], next_due: addDays(today, 6) });
 await post("/public/book/" + company.slug, { name: "Robin Hale", email: "robin@demo.test", phone: "(555) 010-0177", street: "240 Cedar St", city: "Lincoln", state: "NE", zip: "68503", catalog_id: cat[0].id, preferred_on: addDays(today, 3), time_window: "morning", notes: "Basement drain backs up after laundry." });
+// Everything around the schedule: goal, leads, tasks, events, time, expenses, checklists and tags.
+const patch = async (p: string, b: object) => { const r = await a.patch(`/api${p}`).send(b); if (r.status >= 400) throw new Error(`${p}: ${r.body.error}`); };
+await patch("/company/options", { goal: 3_000_000, arrival_minutes: 60 });
+await post("/checklists", { name: "Water heater install", steps: [{ text: "Gas leak test", required: true }, { text: "Check draft", required: true }, { text: "Photograph the data plate" }, { text: "Haul away the old unit" }] });
+await post("/checklists", { name: "Leave it clean", steps: steps.map((text) => ({ text })) });
+for (const [c, tags] of [[3, ["Commercial", "VIP"]], [0, ["VIP"]], [2, ["Rental"]]] as const) { const x = (await a.get(`/api/customers/${cu[c].id}`)).body; await patch(`/customers/${x.id}`, { ...x, tags }); }
+for (const [name, phone, source, notes, value, stage] of [["Harper Quinn", "0201", "Google", "Whole-house repipe, two-story home", 780_000, "new"], ["Drew Castellanos", "0202", "Referral", "Bathroom remodel rough-in", 420_000, "contacted"], ["Maple Street Bakery", "0203", "Yard sign", "Grease trap service every month", 96_000, "quoted"], ["Noor Haddad", "0204", "Referral", "Tankless water heater", 310_000, "won"], ["Blair Jensen", "0205", "Google", "Wanted a same-day visit", 18_900, "lost"]] as const)
+  await post("/leads", { name, phone: `(555) 010-${phone}`, source, notes, value, stage });
+const me = (await a.get("/api/me")).body.user.id;
+await post("/tasks", { title: "Order heat pump for Jordan Blake", notes: "Supplier needs the model number by noon.", due_on: today, assignee_id: me, customer_id: cu[1].id });
+await post("/tasks", { title: "Renew plumbing permit", due_on: addDays(today, -1), assignee_id: me }); await post("/tasks", { title: "Restock van 2", due_on: addDays(today, 2), assignee_id: crew[1] });
+await post("/events", { title: "Team safety meeting", start_at: zoned(today, "15:30", tz).toISOString(), end_at: zoned(today, "16:30", tz).toISOString(), user_ids: [crew[0]] });
+await post("/events", { title: "Priya off", start_at: zoned(addDays(today, 3), "08:00", tz).toISOString(), end_at: zoned(addDays(today, 3), "18:00", tz).toISOString(), user_ids: [crew[2]] });
+for (let d = 1; d <= 3; d++) for (const [n, u] of crew.entries()) await db.query("INSERT INTO time_entries (company_id,user_id,start_at,end_at) VALUES ($1,$2,$3,$4)", [company.id, u, zoned(addDays(today, -d), `0${7 + (n % 2)}:30`, tz), zoned(addDays(today, -d), `1${5 + (n % 3)}:15`, tz)]);
+await db.query("INSERT INTO time_entries (company_id,user_id,job_id,start_at) VALUES ($1,$2,$3,now()-interval '70 minutes')", [company.id, crew[1], t2.id]);
+await post("/expenses", { amount: 6_450, category: "Fuel", spent_on: today }); await post("/expenses", { amount: 3_875, category: "Parts", note: "Flex connector and valve", spent_on: today, job_id: t2.id });
 console.log("Demo ready. Log in as owner@demo.test or tech1@demo.test with password demo-password");
 await db.close();
