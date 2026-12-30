@@ -16,3 +16,4 @@ services:
 databases:
   - name: bookedsolid-db
     plan: free
+    ipAllowList: [] # only reachable from Render's private network
