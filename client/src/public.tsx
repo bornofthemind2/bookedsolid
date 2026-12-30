@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { BookedWeek, Logo } from "./motion.tsx";
+import { Logo } from "./motion.tsx";
+import { Tour } from "./tour.tsx";
 import { dayIn, fmtDay, money } from "../../shared/core.ts";
 import { api, Check, Err, F, ItemTable, Loading, onSubmit, useAction, useApi, type Obj } from "./lib.tsx";
 
 function Gate({ children }: { children: ReactNode }) {
-  return <div className="gate"><section className="pitch"><Link className="brand" to="/">{<Logo />}</Link><div><h1>Keep every crew booked and every job paid.</h1><p>Schedule and dispatch, estimates, invoices and customer updates for plumbing, HVAC, electrical, cleaning and other home service companies.</p></div><BookedWeek /></section><section className="panel"><div>{children}</div></section></div>;
+  return <div className="gate"><section className="pitch"><Link className="brand" to="/">{<Logo />}</Link><Tour /></section><section className="panel"><div>{children}</div></section></div>;
 }
 
 export function Login({ onDone }: { onDone: () => void }) {
