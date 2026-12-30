@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { createApp } from "../server/app.ts";
 import { openDb, type Db } from "../server/db.ts";
 import { sendReminders } from "../server/messaging.ts";
+import { guessColumns, parseCsv } from "../shared/csv.ts";
 import { addMonths, calcTotals, dayIn, zoned } from "../shared/core.ts";
 
 let db: Db;
@@ -50,6 +51,21 @@ test("time zones survive daylight saving and month ends clamp", () => {
   expect(zoned("2026-03-08", "09:00", "America/New_York").toISOString()).toBe("2026-03-08T13:00:00.000Z");
   expect(zoned("2026-01-08", "09:00", "America/New_York").toISOString()).toBe("2026-01-08T14:00:00.000Z");
   expect(addMonths("2026-01-31", 1)).toBe("2026-02-28");
+});
+
+test("customer import reads messy CSV, skips duplicates and stays in its company", async () => {
+  const rows = parseCsv('\uFEFFFirst Name,Last_Name,Phone,Address\r\n"Ann ""Annie""",Lee,(555) 010-0150,"5 Oak St, Unit 2"\r\n,,,\n');
+  expect(rows).toEqual([["First Name", "Last_Name", "Phone", "Address"], ['Ann "Annie"', "Lee", "(555) 010-0150", "5 Oak St, Unit 2"]]);
+  expect(guessColumns(rows[0])).toMatchObject({ first: 0, last: 1, phone: 2, street: 3, email: -1 });
+  const body = { rows: [{ name: "Ann Lee", phone: "(555) 010-0150", street: "5 Oak St" }, { name: "Ann again", phone: "+1 555-010-0150" }, { name: "Bad", email: "nope" }, { name: "" }] };
+  expect((await rival.post("/api/customers/import").send(body).expect(200)).body).toEqual({ added: 1, skipped: 3 });
+  expect((await rival.post("/api/customers/import").send(body)).body.added).toBe(0);
+  const got = (await rival.get("/api/customers?q=Ann")).body;
+  expect(got).toHaveLength(1);
+  expect(got[0]).toMatchObject({ street: "5 Oak St", sms_ok: false });
+  expect((await owner.get("/api/customers?q=Ann")).body).toEqual([]);
+  await tech.post("/api/customers/import").send(body).expect(403);
+  expect((await rival.get("/api/setup")).body).toMatchObject({ customers: true, team: false, paid: false });
 });
 
 test("login is required, and form posts are refused", async () => {

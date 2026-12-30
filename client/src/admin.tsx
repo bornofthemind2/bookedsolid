@@ -18,6 +18,12 @@ export function MonthBars({ data }: { data: { month: string; amount: number }[] 
     <details><summary>Show as table</summary><table><tbody>{data.map((d) => <tr key={d.month}><td>{monthName(d.month, true)}</td><td className="r">{money(d.amount)}</td></tr>)}</tbody></table></details></div>;
 }
 
+const SETUP: [string, string, string][] = [["company", "Add your phone and address", "/settings"], ["prices", "Add what you sell to the price book", "/price-book"], ["team", "Invite your team", "/settings"], ["customers", "Import or add customers", "/customers"], ["job", "Create your first job", "/jobs"], ["paid", "Record your first payment", "/invoices"]];
+function Setup() {
+  const { data } = useApi<Obj>("/setup"); if (!data || SETUP.every(([k]) => data[k])) return null;
+  return <div className="card"><h2>Get set up: {SETUP.filter(([k]) => data[k]).length} of {SETUP.length} done</h2><ul className="plain log">{SETUP.map(([k, l, to]) => <li key={k} className="row">{data[k] ? <><span className="tag green">Done</span><span className="muted">{l}</span></> : <><span className="tag">To do</span><Link to={to}>{l}</Link></>}</li>)}</ul></div>;
+}
+
 export function Home() {
   const { s: { user, company } } = useSession(); const tz = company.timezone; const today = dayIn(new Date(), tz); const office = user.role !== "tech";
   const { data: jobs, error } = useApi<Obj[]>(`/jobs?from=${zoned(today, "00:00", tz).toISOString()}&to=${zoned(addDays(today, 1), "00:00", tz).toISOString()}`); const { data: r } = useApi<Obj>(office ? "/reports" : null);
@@ -25,6 +31,7 @@ export function Home() {
   const todo: [number, string, string][] = t ? [[t.bookings, "booking requests to answer", "/bookings"], [t.unscheduled, "jobs to schedule", "/schedule?view=day"], [t.uninvoiced, "finished jobs to invoice", "/jobs?status=completed"], [t.approved_estimates, "approved estimates to turn into jobs", "/estimates"], [r!.open.overdue_count, "invoices overdue", "/invoices"], [t.plans_due, "plan visits due in 2 weeks", "/plans"]] : [];
   return <div className="page"><div className="top"><h1>{fmtDay(today, { weekday: "long", month: "long", day: "numeric" })}</h1></div>
     {todo.some(([n]) => n) && <nav className="todo" aria-label="Needs attention">{todo.filter(([n]) => n).map(([n, l, to]) => <Link key={l} to={to}><b>{n}</b>{l}</Link>)}</nav>}
+    {user.role === "owner" && <Setup />}
     <div className="card flush"><div className="hd"><h2>{office ? "Today's jobs" : "Your jobs today"}</h2><Link to="/schedule">Open schedule</Link></div>{!list ? <Loading error={error} /> : !list.length ? <div className="empty">Nothing scheduled today.</div> : <div className="scroll"><table><tbody>{list.map((j) => <tr key={j.id}><td className="num" style={{ whiteSpace: "nowrap" }}>{fmtTime(j.start_at, tz)}</td><td><Link to={`/jobs/${j.id}`}>{j.title}</Link><div className="muted small">{[j.customer_name, place(j.address)].filter(Boolean).join(", ")}</div></td><td>{j.techs.map((x: Obj) => x.name).join(", ") || <span className="tag amber">Unassigned</span>}</td><td className="r"><JobTag status={j.status} /></td></tr>)}</tbody></table></div>}</div>
     {r && <><div className="stats"><div><b>{money(r.collected)}</b>collected this month</div><div><b>{money(r.open.owed)}</b>owed to you</div><div><b className={r.open.overdue ? "err" : ""}>{money(r.open.overdue)}</b>overdue</div><div><b>{money(r.estimates.waiting_value)}</b>in this month's open estimates</div></div>
       <div className="card"><h2>Payments received</h2><MonthBars data={r.months} /></div></>}</div>;

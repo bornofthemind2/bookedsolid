@@ -320,6 +320,28 @@ export function createApp(db: Db) {
     });
     res.status(201).json(c);
   });
+  api.post("/customers/import", office, async (req, res) => {
+    const row = z.object({ name: reqd(), business: s().default(""), email: emailOpt.default(""), phone: s(40).default(""), notes: s(4000).default(""), street: s().default(""), city: s().default(""), state: s(40).default(""), zip: s(20).default("") });
+    const b = parse(z.object({ rows: z.array(z.unknown()).min(1).max(100) }), req.body);
+    const cid = req.me.company_id;
+    const added = await db.tx(async (q) => {
+      await q.query("SELECT 1 FROM companies WHERE id=$1 FOR UPDATE", [cid]); // one import at a time
+      let n = 0;
+      for (const raw of b.rows) {
+        const r = row.safeParse(raw);
+        if (!r.success) continue;
+        const c = r.data; const phone = c.phone.replace(/\D/g, "").slice(-10);
+        const [dupe] = await q.query(`SELECT 1 FROM customers WHERE company_id=$1 AND (($2<>'' AND lower(email)=lower($2)) OR ($3<>'' AND right(regexp_replace(phone,'\\D','','g'),10)=$3)
+          OR ($2='' AND $3='' AND lower(name)=lower($4))) LIMIT 1`, [cid, c.email, phone, c.name]);
+        if (dupe) continue;
+        const cu = await insertCustomer(q, cid, { ...c, sms_ok: false, source: "Imported" });
+        if (c.street) await insertAddress(q, cid, cu.id, { ...c, access_notes: "" });
+        n++;
+      }
+      return n;
+    });
+    res.json({ added, skipped: b.rows.length - added });
+  });
   api.get("/customers/:id", office, async (req, res) => {
     const p = [req.params.id, req.me.company_id];
     const c = await one(db, "Customer", "SELECT * FROM customers WHERE id=$1 AND company_id=$2", p);
@@ -670,6 +692,12 @@ export function createApp(db: Db) {
       return j;
     });
     res.status(201).json({ id: j.id });
+  });
+
+  api.get("/setup", owner, async (req, res) => {
+    res.json(await one(db, "Company", `SELECT (phone<>'' AND address<>'') AS company, EXISTS (SELECT 1 FROM catalog WHERE company_id=c.id) AS prices,
+      (SELECT count(*)>1 FROM users WHERE company_id=c.id) AS team, EXISTS (SELECT 1 FROM customers WHERE company_id=c.id) AS customers,
+      EXISTS (SELECT 1 FROM jobs WHERE company_id=c.id) AS job, EXISTS (SELECT 1 FROM payments WHERE company_id=c.id) AS paid FROM companies c WHERE id=$1`, [req.me.company_id]));
   });
 
   // ---------- Reports ----------

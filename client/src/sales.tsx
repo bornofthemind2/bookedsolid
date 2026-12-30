@@ -2,14 +2,16 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { addDays, dayIn, fmtDay, fmtWhen, money } from "../../shared/core.ts";
 import { AddressForm, api, blankLine, Check, CopyLink, CustomerForm, CustomerPick, Err, EstTag, F, Foot, InvTag, invState, ItemTable, JobTag, LineEditor, Loading, mapUrl, Modal, Money, onSubmit, place, sentNote, useAction, useApi, useSession, type Obj } from "./lib.tsx";
+import { ImportCustomers } from "./import.tsx";
 import { JobForm } from "./jobs.tsx";
 
 export function Customers() {
-  const [q, setQ] = useState(""); const [open, setOpen] = useState(false); const nav = useNavigate();
-  const { data, error } = useApi<Obj[]>(`/customers?q=${encodeURIComponent(q)}`);
-  return <div className="page"><div className="top"><h1>Customers</h1><input type="search" aria-label="Search customers" placeholder="Name, phone, email or street" style={{ width: 280 }} value={q} onChange={(e) => setQ(e.target.value)} /><button className="btn go" onClick={() => setOpen(true)}>New customer</button></div>
-    <div className="card flush">{!data ? <Loading error={error} /> : !data.length ? <div className="empty">{q ? "No customers match." : "No customers yet. Add your first one."}</div> : <div className="scroll"><table><thead><tr><th>Name</th><th>Contact</th><th>Address</th><th className="r">Jobs</th><th className="r">Owes</th></tr></thead><tbody>
+  const [q, setQ] = useState(""); const [open, setOpen] = useState(false); const [imp, setImp] = useState(false); const nav = useNavigate();
+  const { data, error, reload } = useApi<Obj[]>(`/customers?q=${encodeURIComponent(q)}`);
+  return <div className="page"><div className="top"><h1>Customers</h1><input type="search" aria-label="Search customers" placeholder="Name, phone, email or street" style={{ width: 280 }} value={q} onChange={(e) => setQ(e.target.value)} /><button className="btn" onClick={() => setImp(true)}>Import</button><button className="btn go" onClick={() => setOpen(true)}>New customer</button></div>
+    <div className="card flush">{!data ? <Loading error={error} /> : !data.length ? <div className="empty">{q ? "No customers match." : "No customers yet. Add your first one, or import a list."}</div> : <div className="scroll"><table><thead><tr><th>Name</th><th>Contact</th><th>Address</th><th className="r">Jobs</th><th className="r">Owes</th></tr></thead><tbody>
       {data.map((c) => <tr key={c.id}><td><Link to={`/customers/${c.id}`}>{c.name}</Link>{c.business && <div className="muted small">{c.business}</div>}</td><td>{c.phone}<div className="muted small">{c.email}</div></td><td>{[c.street, c.city].filter(Boolean).join(", ")}</td><td className="r">{c.job_count}</td><td className="r">{c.balance ? money(c.balance) : ""}</td></tr>)}</tbody></table></div>}</div>
+    {imp && <ImportCustomers onClose={() => setImp(false)} onDone={reload} />}
     {open && <CustomerForm onClose={() => setOpen(false)} onSaved={(c) => nav(`/customers/${c.id}`)} />}</div>;
 }
 
