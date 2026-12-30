@@ -55,21 +55,25 @@ export function GlideNav({ children }: { children: ReactNode }) {
   return <nav aria-label="Main" ref={ref}>{box && <span className="glide" style={{ transform: `translate(${box.x}px,${box.y}px)`, width: box.w, height: box.h }} />}{children}</nav>;
 }
 
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"]; const WORK = ["Drain", "Tune-up", "Install", "Repair", "Deep clean", "Wiring", "Inspect", "Mowing"];
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"], CREW = ["#a9562a", "#6b4aa0", "#1d7a5c"];
+const WORK: [string, number][] = [["Drain", 18900], ["Tune-up", 14900], ["Install", 158730], ["Repair", 32400], ["Deep clean", 26000], ["Wiring", 48500], ["Inspect", 8900], ["Mowing", 6500]];
+const FILL = [0, 6, 3, 12, 8, 10, 1, 14, 5, 7, 4, 11, 2, 9, 13];
 
-/** Sign-in page toy: tap the open slots until the week is booked solid. */
-export function BookedWeek() {
-  const N = 15; const [on, setOn] = useState<Set<number>>(() => new Set(calm() ? [0, 3, 6, 8, 12] : [])); const full = on.size === N;
+/** Sign-in page opener: the week fills itself once each time it comes into view, until someone taps a slot and takes over. */
+export function BookedWeek({ live }: { live: boolean }) {
+  const N = FILL.length; const [on, setOn] = useState<Set<number>>(() => new Set(calm() ? FILL : [])); const [mine, setMine] = useState(false); const full = on.size === N;
   useEffect(() => {
-    if (calm()) return;
-    const ts = [0, 6, 3, 12, 8].map((n, i) => setTimeout(() => setOn((s) => new Set(s).add(n)), 700 + i * 380));
+    if (calm() || !live || mine) return;
+    setOn(new Set()); const ts = FILL.map((n, i) => setTimeout(() => setOn((s) => new Set(s).add(n)), 600 + i * 270));
     return () => ts.forEach(clearTimeout);
-  }, []);
+  }, [live, mine]);
+  const booked = [...on].reduce((n, x) => n + WORK[x % WORK.length][1], 0), left = N - on.size;
   return <div className={`week-toy ${full ? "full" : ""}`}>
     <div className="wt-days">{DAYS.map((d) => <span key={d}>{d}</span>)}</div>
-    <div className="wt-grid">{Array.from({ length: N }, (_, n) => <button type="button" key={n} aria-pressed={on.has(n)} aria-label={`${DAYS[n % 5]} slot ${Math.floor(n / 5) + 1}`} style={{ "--d": `${(n % 5) * 60 + Math.floor(n / 5) * 40}ms` } as any}
-      onClick={() => setOn((s) => { const x = new Set(s); x.has(n) ? x.delete(n) : x.add(n); return x; })}>{on.has(n) ? <span>{WORK[n % WORK.length]}</span> : "+"}</button>)}</div>
-    <p className="wt-say" role="status">{full ? <><Mark size={26} /> That week is booked solid. <button type="button" onClick={() => setOn(new Set())}>Clear it</button></> : `${N - on.size} open slots. Tap to fill the week.`}</p>
+    <div className="wt-grid">{FILL.map((_, n) => <button type="button" key={n} aria-pressed={on.has(n)} aria-label={`${DAYS[n % 5]} slot ${Math.floor(n / 5) + 1}`} style={{ "--d": `${(n % 5) * 60 + Math.floor(n / 5) * 40}ms`, "--crew": CREW[Math.floor(n / 5)] } as any}
+      onClick={() => { setMine(true); setOn((s) => { const x = new Set(s); x.has(n) ? x.delete(n) : x.add(n); return x; }); }}>{on.has(n) ? <span>{WORK[n % WORK.length][0]}</span> : "+"}</button>)}</div>
+    <div className="wt-foot"><p className="wt-say" role={mine ? "status" : undefined}>{full ? <><Mark size={26} /> That week is booked solid. <button type="button" onClick={() => { setMine(true); setOn(new Set()); }}>Clear it</button></> : `${left} open ${left === 1 ? "slot" : "slots"}. Tap to fill the week.`}</p>
+      <p className="wt-sum"><b key={booked}>{money(booked)}</b> booked</p></div>
   </div>;
 }
 

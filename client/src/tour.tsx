@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { BookedWeek, calm, Count, Mark } from "./motion.tsx";
+import { BookedWeek, calm, Count, Mark, NavIcon } from "./motion.tsx";
 
 const at = (s: number, more: CSSProperties = {}) => ({ animationDelay: `${s}s`, ...more });
 const Tick = () => <svg className="d-tick" viewBox="0 0 24 24"><path pathLength="1" d="M5 12.5 10 17.5 19 7" /></svg>;
@@ -25,23 +25,49 @@ const Estimate = () => <div className="demo d-est">
   <div className="d-sign"><svg viewBox="0 0 220 60"><path pathLength="1" d="M8 42c14-34 24-36 22-12s-12 24-6 8 20-22 22-8-2 14 4 6 12-14 14-4 0 10 8 2 10-30 14-34-6 40 2 38 10-20 18-20 0 20 8 18 12-18 20-18-2 18 8 16 18-10 34-14" /></svg></div>
   <span className="d-stamp" style={at(2.4)}><Tick />Approved</span>
 </div>;
+const Leads = () => <div className="demo d-pipe">
+  {[["New", "Drew C.", "$4,200"], ["Quoted", "Bakery", "$960"], ["Won", "Noor H.", "$3,100"]].map(([l, n, v]) => <div key={l}><b>{l}</b><span className="d-card">{n}<em>{v}</em></span></div>)}
+  <span className="d-card d-mover">Harper<em>$7,800</em></span>
+  <p className="d-note a" style={at(2.7)}><Tick />Won. Turn it into an estimate or a job.</p>
+</div>;
+const Booking = () => <div className="demo d-book">
+  <div className="d-days">{[["Wed", 6], ["Thu", 7], ["Fri", 8], ["Sat", 9], ["Mon", 11]].map(([d, n]) => <span key={d} className={d === "Fri" ? "tap" : ""}>{d}<b>{n}</b></span>)}</div>
+  <div className="d-times">{["8:00 AM", "9:30 AM", "11:00 AM", "1:30 PM", "2:00 PM", "3:30 PM"].map((t, i) => <span key={t} className={`a ${i === 1 ? "tap two" : ""}`} style={at(.9 + i * .07)}>{t}</span>)}</div>
+  <div className="d-booked"><Tick /><span><b>You're booked</b>Fri, Jan 8 between 9:30 AM and 10:30 AM</span></div>
+</div>;
+const Pipe = ({ fixed }: { fixed?: boolean }) => <svg viewBox="0 0 260 150" preserveAspectRatio="xMidYMid slice"><path fill={fixed ? "#dfeaf6" : "#d9d4cb"} d="M0 0h260v150H0z" /><path fill={fixed ? "#c5d7ea" : "#bcb3a4"} d="M0 122h260v28H0z" />
+  <g fill="none" strokeWidth="20" stroke={fixed ? "#c67a3c" : "#7d5a41"}><path d="M-5 40h90q22 0 22 22v64" /><path d="M150 40h120" /></g><g fill={fixed ? "#e2a066" : "#5d4230"}><path d="M60 26h18v28H60zM93 76h28v16H93zM165 26h18v28h-18z" /></g><path fill={fixed ? "#2e6db4" : "#8a8f93"} d="M112 27h40v26h-40zM128 10h8v17h-8zM116 6h32v8h-32z" />
+  {!fixed && <><path fill="#5f9bd1" d="M40 136q30-10 70-6t60 6q-40 9-70 8t-60-8z" /><g fill="#4d8cc6"><path className="d-drip" d="M107 96q7 10 0 14-7-4 0-14z" /><path className="d-drip two" d="M116 96q7 10 0 14-7-4 0-14z" /></g></>}</svg>;
+const OnSite = () => <div className="demo d-site">
+  <div className="d-photo"><Pipe /><span className="d-tag">Before</span><div className="d-after"><Pipe fixed /><span className="d-tag">After</span></div><i className="d-wipe" /></div>
+  <ul>{["Shut off water", "Replace valve", "Test for leaks"].map((x, i) => <li key={x} style={{ "--t": `${1.2 + i * .55}s` } as CSSProperties}><i><Tick /></i>{x}</li>)}</ul>
+  <p className="d-clock"><i />On the clock<b>1h 24m</b></p>
+</div>;
 const Paid = ({ on }: { on: boolean }) => <div className="demo d-inv">
-  {[["Water heater, 50 gal", "$1,150.00"], ["Install labor, 3 hours", "$375.00"], ["Permit", "$62.30"]].map(([l, v], i) => <div className="d-row a" key={l} style={at(.2 + i * .25)}><span>{l}</span><span>{v}</span></div>)}
-  <div className="d-row d-total"><b>Total</b><b>{on ? <Count value={158730} /> : "$1,587.30"}</b></div>
+  {[["Water heater, 50 gal", "$1,150.00"], ["Install labor and permit", "$437.30"], ["50% deposit, paid", "-$793.65"]].map(([l, v], i) => <div className={`d-row a ${i === 2 ? "d-dep" : ""}`} key={l} style={at(.2 + i * .3)}><span>{l}</span><span>{v}</span></div>)}
+  <div className="d-row d-total"><b>Left to pay</b><b>{on ? <Count value={79365} /> : "$793.65"}</b></div>
   <div className="d-pay"><span>Pay now</span><span className="d-paid"><Tick />Paid</span></div>
 </div>;
 const Numbers = ({ on }: { on: boolean }) => <div className="demo d-num">
-  <div><span>Collected this month</span><b>{on ? <Count value={1284050} /> : "$12,840.50"}</b></div>
-  <div className="d-bars">{[38, 52, 45, 63, 58, 74, 70, 100].map((h, i) => <i key={i} style={at(.2 + i * .09, { height: `${h}%` })} />)}</div>
-  <p className="d-note a" style={at(1.3)}><Tick />3 finished jobs still need an invoice.</p>
+  <div><span>Finished this year, toward a $260,000 goal</span><b>{on ? <Count value={14820000} /> : "$148,200.00"}</b></div>
+  <div className="d-goal"><i /><b /><span>on pace</span></div>
+  <div className="d-bars">{[38, 52, 45, 63, 58, 74, 100].map((h, i) => <i key={i} style={at(.5 + i * .09, { height: `${h}%` })} />)}</div>
+  <p className="d-note a" style={at(1.7)}><Tick />Ahead of pace. 3 estimates still need a follow-up.</p>
 </div>;
+const REST: [string, string, string][] = [["/time", "Timesheets", "Hours per person, ready to export"], ["/plans", "Service plans", "Repeat visits that schedule on time"], ["/reviews", "Reviews", "Asked for after every good job"], ["/price-book", "Price book", "One list of prices and costs"], ["/money", "Expenses", "Real margin on each job"], ["/customers", "Customer pages", "Every visit and bill on one link"], ["/tasks", "Tasks", "Follow-ups with a name and date"], ["/inbox", "Your wording", "Edit every automatic message"], ["/schedule", "Open-time finder", "The next slot that fits a crew"]];
+const Rest = () => <ul className="d-rest">{REST.map(([to, l, t], i) => <li key={l} className="a" style={at(.15 + i * .08)}><NavIcon to={to} /><b>{l}</b><span>{t}</span></li>)}</ul>;
 
-const SCENES: { name: string; title: string; text: string; demo: (on: boolean) => ReactNode }[] = [
-  { name: "Scheduling", title: "Drag a job onto a crew.", text: "See everyone's day side by side. Overlaps show up before you let go.", demo: () => <Dispatch /> },
+/* In the order a job really happens, from first contact to the end of the year. `read` marks a scene whose picture is text worth reading out. */
+const SCENES: { name: string; title: string; text: string; demo: (on: boolean) => ReactNode; read?: boolean }[] = [
+  { name: "Leads", title: "Don't let a lead go cold.", text: "Website inquiries and calls you jot down sit on one board, from first contact to won.", demo: () => <Leads /> },
+  { name: "Online booking", title: "Let customers book themselves.", text: "They see times your crew is really free, and can add photos of the problem.", demo: () => <Booking /> },
+  { name: "Estimates", title: "Send options. Get a signature.", text: "Customers compare choices with photos, pick one and sign, on their phone or yours.", demo: () => <Estimate /> },
+  { name: "Scheduling", title: "Drag a job onto a crew.", text: "See everyone's day, week or month. Overlaps show up before you let go.", demo: () => <Dispatch /> },
   { name: "Customer updates", title: "Nobody waits by the window.", text: "Tap On my way and the customer hears from you by text or email. Text replies land in one inbox.", demo: () => <OnTheWay /> },
-  { name: "Estimates", title: "Send options. Get a signature.", text: "Customers compare choices on their phone, pick one and sign. It becomes a job in one click.", demo: () => <Estimate /> },
-  { name: "Invoices", title: "Finish the job, get paid.", text: "Turn finished work into an invoice, and take the payment by card, cash or check.", demo: (on) => <Paid on={on} /> },
-  { name: "Reports", title: "Know where the money is.", text: "What came in, what's owed and what still needs billing, every morning.", demo: (on) => <Numbers on={on} /> },
+  { name: "On the job", title: "Show the work was done right.", text: "Before and after photos, checklists with required steps and a time clock, from any phone.", demo: () => <OnSite /> },
+  { name: "Invoices", title: "Take a deposit. Bill the rest.", text: "The final invoice subtracts what's already billed. Take payment by card, cash or check.", demo: (on) => <Paid on={on} /> },
+  { name: "Goals and reports", title: "Know if you're on pace.", text: "Set a goal for the year and see what would help most: estimates, leads or overdue bills.", demo: (on) => <Numbers on={on} /> },
+  { name: "Everything else", title: "And the rest of the office.", text: "The small jobs that eat your evenings, handled in the same place.", demo: () => <Rest />, read: true },
 ];
 const NAMES = ["Welcome", ...SCENES.map((s) => s.name), "Get started"]; const LAST = NAMES.length - 1; const HOLD = 5000;
 
@@ -70,8 +96,8 @@ export function Tour() {
   const stop = () => setPlaying(false); const cls = (n: number) => `scene ${seen.has(n) ? "on" : ""}`;
   return <>
     <div className="reel" ref={reel} tabIndex={0} role="region" aria-label="Product tour" onWheel={stop} onTouchStart={stop} onPointerDown={stop} onKeyDown={stop}>
-      <section className={`${cls(0)} hero`} data-n={0}><div><h1>Keep every crew booked and every job paid.</h1><p>Schedule and dispatch, estimates, invoices and customer updates for plumbing, HVAC, electrical, cleaning and other home service companies.</p></div><BookedWeek /></section>
-      {SCENES.map((s, i) => <section className={cls(i + 1)} data-n={i + 1} key={s.name}><div><h2 className="a">{s.title}</h2><p className="a" style={at(.1)}>{s.text}</p></div><div className="stage" aria-hidden="true">{s.demo(seen.has(i + 1))}</div></section>)}
+      <section className={`${cls(0)} hero`} data-n={0}><div><h1>Keep every crew booked and every job paid.</h1><p>From the first call to the final payment, for plumbing, HVAC, electrical, cleaning and other home service companies.</p></div><BookedWeek live={seen.has(0)} /></section>
+      {SCENES.map((s, i) => <section className={cls(i + 1)} data-n={i + 1} key={s.name}><div><h2 className="a">{s.title}</h2><p className="a" style={at(.1)}>{s.text}</p></div><div className="stage" aria-hidden={!s.read}>{s.demo(seen.has(i + 1))}</div></section>)}
       <section className={`${cls(LAST)} finale`} data-n={LAST}><Mark key={String(seen.has(LAST))} size={112} /><h2 className="a" style={at(.3)}>Get your week booked solid.</h2>
         {pathname === "/signup" ? <button type="button" className="btn a" style={at(.45)} onClick={() => document.querySelector<HTMLElement>(".gate .panel input")?.focus()}>Start with your company name</button>
           : !pathname.startsWith("/invite") && <Link className="btn a" style={at(.45)} to="/signup">Create your company</Link>}</section>
