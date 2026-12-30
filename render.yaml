@@ -9,14 +9,8 @@ services:
     envVars:
       - key: DATABASE_URL
         fromDatabase: { name: bookedsolid-db, property: connectionString }
-      - { key: APP_URL, sync: false }
-      - { key: RESEND_API_KEY, sync: false }
-      - { key: EMAIL_FROM, sync: false }
-      - { key: TWILIO_ACCOUNT_SID, sync: false }
-      - { key: TWILIO_AUTH_TOKEN, sync: false }
-      - { key: TWILIO_FROM, sync: false }
-      - { key: STRIPE_SECRET_KEY, sync: false }
-      - { key: STRIPE_WEBHOOK_SECRET, sync: false }
+# APP_URL defaults to the Render address. Set it, and the provider keys from .env.example,
+# on the service's Environment page when you need them.
 databases:
   - name: bookedsolid-db
     plan: basic-256mb
