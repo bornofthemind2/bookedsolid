@@ -1,5 +1,5 @@
 import request from "supertest";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { createApp } from "../server/app.ts";
 import { openDb, type Db } from "../server/db.ts";
 import { addDays, addMonths, dayIn, fillTemplate, goalPace, openSlots, rangeDays, timeIn, whenText, zoned } from "../shared/core.ts";
@@ -224,4 +224,20 @@ test("find a time, tasks, alerts, search and money line up", async () => {
   const g = await get(owner, `/insights?from=${addMonths(today(), -1)}&to=${today()}`), rep = await get(owner, `/reports?from=${today()}&to=${today()}`);
   expect(g.goal).toBe(1_000_000); expect(g.months.reduce((n: number, m: any) => n + m.amount, 0)).toBe(g.earned); expect(g.weekdays.reduce((n: number, m: any) => n + m.amount, 0)).toBe(rep.jobs.revenue);
   expect(rivalId).not.toBe(techId);
+});
+
+test("a test email goes to the owner and shows the provider's reason when it fails", async () => {
+  await post(owner, "/company/test-email", {}, 409);
+  vi.stubEnv("RESEND_API_KEY", "re_test"); vi.stubEnv("EMAIL_FROM", "hello@example.com");
+  const calls: any[] = []; let reply = () => new Response("{}", { status: 200 });
+  vi.stubGlobal("fetch", async (url: string, init: any) => { calls.push([url, JSON.parse(init.body)]); return reply(); });
+  try {
+    const me = (await get(owner, "/me")).user.email;
+    expect(await post(owner, "/company/test-email", {}, 200)).toEqual({ to: me });
+    expect(calls[0][0]).toBe("https://api.resend.com/emails");
+    expect(calls[0][1]).toMatchObject({ from: "Northside Heating <hello@example.com>", to: [me] });
+    reply = () => Response.json({ message: "The example.com domain is not verified" }, { status: 403 });
+    expect((await post(owner, "/company/test-email", {}, 502)).error).toContain("domain is not verified");
+    await post(tech, "/company/test-email", {}, 403); expect(calls).toHaveLength(2);
+  } finally { vi.unstubAllEnvs(); vi.unstubAllGlobals(); }
 });

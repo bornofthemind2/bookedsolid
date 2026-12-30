@@ -2,8 +2,8 @@
 import type { Express, Request, RequestHandler, Router } from "express";
 import { z } from "zod";
 import type { Db, Q, Row } from "./db.ts";
-import { appUrl, bad, cents, day, emailOpt, HttpError, id, one, parse, req as reqd, s, token, track } from "./lib.ts";
-import { autoReply, jobNotice } from "./messaging.ts";
+import { appUrl, bad, cents, day, emailOpt, HttpError, id, one, parse, rateLimit, req as reqd, s, token, track } from "./lib.ts";
+import { autoReply, jobNotice, testEmail } from "./messaging.ts";
 import { addDays, dayIn, goalPace, openSlots, rangeDays, RANGES, TEMPLATE_KEYS, zoned, type Busy } from "../shared/core.ts";
 
 export const tagList = z.array(reqd(40)).max(12).transform((t) => [...new Map(t.map((x) => [x.toLowerCase(), x])).values()]);
@@ -157,6 +157,13 @@ export function staffRoutes(api: Router, db: Db, h: StaffHelpers) {
   const days = z.object({ from: day, to: day }).refine((x) => x.to >= x.from, "The end date is before the start date.");
 
   // ---------- Company settings that owners edit on their own tabs ----------
+  api.post("/company/test-email", owner, rateLimit(8, 60 * 60_000), async (req, res) => {
+    const r = await testEmail(await one(db, "Company", "SELECT * FROM companies WHERE id=$1", [req.me.company_id]), req.me.email);
+    if (r.status === "not_configured") throw new HttpError(409, "Email isn't set up on this server yet.");
+    if (r.status !== "sent") throw new HttpError(502, `The test email didn't go out. ${r.error}`);
+    res.json({ to: req.me.email });
+  });
+
   api.patch("/company/options", owner, async (req, res) => {
     const b = parse(z.object({
       goal: z.number().int().min(0).max(100_000_000_000), arrival_minutes: z.number().int().min(-1).max(480), work_days: z.array(z.number().int().min(0).max(6)).min(1, "needs at least one day").max(7),

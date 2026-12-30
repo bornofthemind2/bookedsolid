@@ -34,8 +34,15 @@ async function deliver(m: Outgoing, to: string, key: string): Promise<{ status: 
       body: new URLSearchParams({ To: e164(to), From: env.TWILIO_FROM, Body: m.body }),
     });
   }
-  return r.ok ? { status: "sent" } : { status: "failed", error: `Provider returned ${r.status}` };
+  if (r.ok) return { status: "sent" };
+  const why = await r.json().then((b: any) => String(b?.message ?? "").slice(0, 300), () => "");
+  return { status: "failed", error: `Provider returned ${r.status}${why && `: ${why}`}` };
 }
+
+/** Sends an owner a message to prove email works. */
+export const testEmail = (company: Row, to: string) =>
+  deliver({ company, customer: {}, channel: "email", subject: "Your BookedSolid email works", body: `This is a test from ${company.name}. Customers will now get your estimates, invoices and appointment messages by email.` }, to, token())
+    .catch((e): { status: string; error?: string } => ({ status: "failed", error: String(e.message) }));
 
 export async function send(db: Db, m: Outgoing): Promise<Row | null> {
   const to = m.channel === "email" ? m.customer.email : m.customer.phone;
