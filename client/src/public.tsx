@@ -1,13 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { BookedWeek, Logo } from "./motion.tsx";
 import { dayIn, fmtDay, money } from "../../shared/core.ts";
 import { api, Check, Err, F, ItemTable, Loading, onSubmit, useAction, useApi, type Obj } from "./lib.tsx";
 
-export const Logo = () => <><svg viewBox="0 0 26 24" aria-hidden="true"><path d="M1 2h24v6H1zM1 10h14v6H1zM1 18h19v4H1z" fill="#d3f04a" /></svg>BookedSolid</>;
-
 function Gate({ children }: { children: ReactNode }) {
-  return <div className="gate"><section className="pitch"><Link className="brand" to="/">{<Logo />}</Link><div><h1>Keep every crew booked and every job paid.</h1><p>Schedule and dispatch, estimates, invoices and customer updates for plumbing, HVAC, electrical, cleaning and other home service companies.</p></div>
-    <div className="mini" aria-hidden="true"><div style={{ width: "62%" }} className="v" /><div style={{ width: "38%", marginLeft: "30%" }} /><div style={{ width: "50%", marginLeft: "46%" }} className="v" /><div style={{ width: "44%", marginLeft: "8%" }} /></div></section><section className="panel"><div>{children}</div></section></div>;
+  return <div className="gate"><section className="pitch"><Link className="brand" to="/">{<Logo />}</Link><div><h1>Keep every crew booked and every job paid.</h1><p>Schedule and dispatch, estimates, invoices and customer updates for plumbing, HVAC, electrical, cleaning and other home service companies.</p></div><BookedWeek /></section><section className="panel"><div>{children}</div></section></div>;
 }
 
 export function Login({ onDone }: { onDone: () => void }) {

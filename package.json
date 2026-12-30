@@ -16,8 +16,9 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",
-    "@fontsource/barlow": "^6.0.1",
-    "@fontsource/barlow-semi-condensed": "^6.0.1",
+    "@fontsource/archivo": "^6.0.1",
+    "@fontsource/ibm-plex-mono": "^6.0.1",
+    "@fontsource/ibm-plex-sans": "^6.0.1",
     "express": "^5.3.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",

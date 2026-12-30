@@ -1,5 +1,6 @@
-import { useEffect, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { JobTrack } from "./motion.tsx";
 import { addDays, dayIn, fmtDay, fmtTime, fmtWhen, JOB_STATUSES, JOB_TRANSITIONS, lineTotal, money, timeIn, zoned, type JobStatus } from "../../shared/core.ts";
 import { api, Check, CustomerPick, Err, F, Foot, InvTag, JOB_LABEL, JobTag, LineEditor, Loading, mapUrl, Modal, onSubmit, place, sentNote, useAction, useApi, useSession, type Obj } from "./lib.tsx";
 
@@ -67,6 +68,8 @@ const STEP: Partial<Record<JobStatus, [JobStatus, string][]>> = {
   scheduled: [["en_route", "On my way"], ["in_progress", "Start job"]], en_route: [["in_progress", "Start job"]], in_progress: [["completed", "Finish job"]],
 };
 
+const JOB_ON_TRACK = new Set<JobStatus>(["scheduled", "en_route", "in_progress", "completed"]);
+
 export function JobPage() {
   const { id } = useParams(); const nav = useNavigate();
   const { s: { user, company }, toast } = useSession(); const tz = company.timezone;
@@ -86,10 +89,11 @@ export function JobPage() {
   return <div className="page">
     <div className="top"><h1>{j.title}</h1><JobTag status={status} />{office && <button className="btn" onClick={() => setEdit(true)}>Edit job</button>}</div>
     <div className="cols"><div>
+      {JOB_ON_TRACK.has(status) && <div className="card"><JobTrack status={status} /></div>}
       {steps.length > 0 && <div className="card"><div className="row steps">{steps.map(([to, label], n) => <button key={to} className={`btn ${n === 0 ? "go" : ""}`} disabled={busy} onClick={() => move(to)}>{label}</button>)}</div>
         <Check label="Message the customer when we're on the way and when the job is finished" checked={tell} onChange={setTell} /></div>}
       {(j.description || j.checklist.length > 0) && <div className="card">{j.description && <p className="pre">{j.description}</p>}
-        {j.checklist.length > 0 && <><h2>Checklist: {j.checklist.filter((c: Obj) => c.done).length} of {j.checklist.length} done</h2><div>{j.checklist.map((c: Obj, index: number) =>
+        {j.checklist.length > 0 && <><h2>Checklist: {j.checklist.filter((c: Obj) => c.done).length} of {j.checklist.length} done</h2><div className="meter" aria-hidden="true"><i style={{ transform: `scaleX(${j.checklist.filter((c: Obj) => c.done).length / j.checklist.length})` }} /></div><div className="steps-list">{j.checklist.map((c: Obj, index: number) =>
           <Check key={index} label={c.text} checked={c.done} onChange={(done) => act(async () => { await api(`/jobs/${id}/checklist`, "POST", { index, text: c.text, done }); await reload(); })} />)}</div></>}</div>}
       <div className="card flush"><div className="hd"><h2>Services and materials</h2></div>{j.items.length ? <div className="scroll"><table><tbody>
         {j.items.map((i: Obj, n: number) => <tr key={n}><td><span className="strong">{i.name}</span>{i.description && <div className="muted small">{i.description}</div>}</td><td className="r">{i.qty} × {money(i.price)}</td><td className="r">{money(lineTotal(i as any))}</td></tr>)}
@@ -138,7 +142,7 @@ export function Schedule() {
   const { data: all, error, reload } = useApi<Obj[]>(range);
   const { data: tray, reload: reloadTray } = useApi<Obj[]>(office ? "/jobs?status=unscheduled" : null);
   const { data: team } = useApi<Obj[]>("/team");
-  const [over, setOver] = useState(""); const [create, setCreate] = useState(false); const { act } = useAction(); const [, tick] = useState(0);
+  const [over, setOver] = useState<{ lane: string; start: number; len: number; clash: boolean } | null>(null); const held = useRef<Obj | null>(null); const [create, setCreate] = useState(false); const { act } = useAction(); const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => { tick((n) => n + 1); if (!document.hidden) { reload(); reloadTray(); } }, 60_000); return () => clearInterval(t); }, [reload, reloadTray]);
   const jobs = all?.filter((j) => j.status !== "canceled");
 
@@ -149,17 +153,26 @@ export function Schedule() {
   const from = zoned(day, hh(lo), tz).getTime(), to = (hi === 24 ? zoned(addDays(day, 1), "00:00", tz) : zoned(day, hh(hi), tz)).getTime();
   const lanes = [{ id: "", name: "Unassigned", color: "#8a959c" }, ...(team ?? []).filter((t) => (t.active && (t.role !== "office")) || jobs?.some((j) => j.techs.some((x: Obj) => x.id === t.id)))].filter((l) => office || l.id === user.id);
 
-  const drag = (e: DragEvent, j: Obj, lane: string) => { e.dataTransfer.setData("text/plain", JSON.stringify({ id: j.id, lane, grab: e.clientX - e.currentTarget.getBoundingClientRect().left })); e.dataTransfer.effectAllowed = "move"; };
+  /** Where a held job would land, so the preview and the drop always agree. */
+  const aim = (e: DragEvent, j: Obj, lane: string, grab: number) => {
+    const box = e.currentTarget.getBoundingClientRect(), step = SNAP * 60_000, len = j.start_at ? Date.parse(j.end_at) - Date.parse(j.start_at) : 2 * 3_600_000;
+    const x = e.clientX - (j.start_at ? grab : 0) - box.left, start = from + Math.max(0, Math.round(((x / box.width) * (to - from)) / step) * step);
+    const clash = jobs?.find((x) => x.id !== j.id && x.status !== "completed" && lane && x.techs.some((t: Obj) => t.id === lane) && Date.parse(x.start_at) < start + len && Date.parse(x.end_at) > start);
+    return { start, len, clash };
+  };
+  const hover = (e: DragEvent, lane: string) => {
+    if (!office || !held.current) return; e.preventDefault();
+    const a = aim(e, held.current.job, lane, held.current.grab);
+    setOver((o) => (o && o.lane === lane && o.start === a.start ? o : { lane, start: a.start, len: a.len, clash: !!a.clash }));
+  };
+  const drag = (e: DragEvent, j: Obj, lane: string) => { held.current = { job: j, grab: e.clientX - e.currentTarget.getBoundingClientRect().left }; e.dataTransfer.setData("text/plain", JSON.stringify({ id: j.id, lane, grab: e.clientX - e.currentTarget.getBoundingClientRect().left })); e.dataTransfer.effectAllowed = "move"; };
   const drop = (e: DragEvent, lane: string) => {
-    e.preventDefault(); setOver("");
+    e.preventDefault(); setOver(null);
     let d: Obj; try { d = JSON.parse(e.dataTransfer.getData("text/plain")); } catch { return; }
     const j = [...(jobs ?? []), ...(tray ?? [])].find((x) => x.id === d.id); if (!j) return;
-    const box = e.currentTarget.getBoundingClientRect(); const len = j.start_at ? Date.parse(j.end_at) - Date.parse(j.start_at) : 2 * 3_600_000;
-    const x = e.clientX - (j.start_at ? d.grab : 0) - box.left; const step = SNAP * 60_000;
-    const start = from + Math.max(0, Math.round(((x / box.width) * (to - from)) / step) * step);
+    const { start, len, clash } = aim(e, j, lane, d.grab);
     let ids: string[] = j.techs.map((t: Obj) => t.id);
     if (d.lane !== lane) ids = lane ? [...new Set([...ids.filter((x) => x !== d.lane), lane])] : [];
-    const clash = jobs?.find((x) => x.id !== j.id && x.status !== "completed" && lane && x.techs.some((t: Obj) => t.id === lane) && Date.parse(x.start_at) < start + len && Date.parse(x.end_at) > start);
     act(async () => { await api(`/jobs/${j.id}/schedule`, "POST", { start_at: new Date(start).toISOString(), end_at: new Date(start + len).toISOString(), tech_ids: ids }); if (clash) toast(`Heads up: this overlaps "${clash.title}".`); await Promise.all([reload(), reloadTray()]); });
   };
   const color = (j: Obj, lane?: Obj) => ({ "--c": lane?.color ?? j.techs[0]?.color }) as any;
@@ -170,15 +183,16 @@ export function Schedule() {
       <input type="date" aria-label="Go to date" style={{ width: 160 }} value={day} onChange={(e) => e.target.value && go(e.target.value)} /></div>
     {office && <button className="btn go" onClick={() => setCreate(true)}>New job</button>}</div>
     {!jobs || !team ? <Loading error={error} /> : <div className={office ? "board" : ""}>
-      {office && <section className="tray" aria-label="Jobs to schedule"><h3>To schedule ({tray?.length ?? 0})</h3>{tray?.length ? tray.map((j) => <Link key={j.id} to={`/jobs/${j.id}`} className="jobcard" draggable onDragStart={(e) => drag(e, j, "")}><b>{j.title}</b>{j.customer_name}</Link>)
+      {office && <section className="tray" aria-label="Jobs to schedule"><h3>To schedule ({tray?.length ?? 0})</h3>{tray?.length ? tray.map((j) => <Link key={j.id} to={`/jobs/${j.id}`} className="jobcard" draggable onDragEnd={() => { held.current = null; setOver(null); }} onDragStart={(e) => drag(e, j, "")}><b>{j.title}</b>{j.customer_name}</Link>)
         : <p className="muted small">Jobs without a time wait here. Drag them onto the board.</p>}</section>}
       {view === "day" ? <div className="grid"><div className="in">
         <div className="hours"><span /><div className="t">{Array.from({ length: hi - lo }, (_, i) => <span key={i}>{((lo + i + 11) % 12) + 1} {(lo + i) % 24 < 12 ? "AM" : "PM"}</span>)}</div></div>
         {lanes.map((l) => { const { items, rows } = place2(jobs.filter((j) => (l.id ? j.techs.some((t: Obj) => t.id === l.id) : !j.techs.length)), from, to); const now = Date.now();
           return <div className="lane" key={l.id}><div className="nm"><i className="dot" style={{ background: l.color }} />{l.name}</div>
-            <div className={`track ${over === l.id + "!" ? "over" : ""}`} style={{ height: rows * ROW + 8, backgroundSize: `${100 / (hi - lo)}% 100%` }} onDragOver={(e) => { if (office) { e.preventDefault(); setOver(l.id + "!"); } }} onDragLeave={() => setOver("")} onDrop={(e) => office && drop(e, l.id)}>
-              {items.map(({ job: j, left, width, row }) => <Link key={j.id} to={`/jobs/${j.id}`} draggable={office && j.status === "scheduled"} onDragStart={(e) => drag(e, j, l.id)} className={`jobcard ${j.status === "completed" ? "done" : ""}`} title={`${j.title}, ${j.customer_name}, ${fmtTime(j.start_at, tz)} to ${fmtTime(j.end_at, tz)}, ${JOB_LABEL[j.status as JobStatus]}`}
+            <div className={`track ${over?.lane === l.id ? "over" : ""}`} style={{ height: rows * ROW + 8, backgroundSize: `${100 / (hi - lo)}% 100%` }} onDragOver={(e) => hover(e, l.id)} onDragLeave={() => setOver(null)} onDrop={(e) => office && drop(e, l.id)}>
+              {items.map(({ job: j, left, width, row }) => <Link key={j.id} to={`/jobs/${j.id}`} draggable={office && j.status === "scheduled"} onDragStart={(e) => drag(e, j, l.id)} className={`jobcard ${j.status === "completed" ? "done" : ["en_route", "in_progress"].includes(j.status) ? "live" : ""}`} onDragEnd={() => { held.current = null; setOver(null); }} title={`${j.title}, ${j.customer_name}, ${fmtTime(j.start_at, tz)} to ${fmtTime(j.end_at, tz)}, ${JOB_LABEL[j.status as JobStatus]}`}
                 style={{ ...color(j, l), left: `${left}%`, width: `calc(${width}% - 3px)`, top: row * ROW + 5, height: ROW - 6 }}><b>{j.status === "completed" && "✓ "}{j.title}</b><span className="cut">{fmtTime(j.start_at, tz)} {j.customer_name}</span></Link>)}
+              {over && over.lane === l.id && <div className={`drop ${over.clash ? "clash" : ""}`} style={{ left: `${((over.start - from) / (to - from)) * 100}%`, width: `${(Math.min(over.len, to - over.start) / (to - from)) * 100}%`, minWidth: 74, top: 5, height: ROW - 6 }}>{fmtTime(new Date(over.start), tz)}{over.clash && <><br />overlap</>}</div>}
               {now > from && now < to && <div className="now" style={{ left: `${((now - from) / (to - from)) * 100}%` }} />}</div></div>; })}
       </div></div>
         : <div className="grid"><div className="week">{Array.from({ length: 7 }, (_, i) => addDays(monday, i)).map((d) => { const a = zoned(d, "00:00", tz).getTime(), b = zoned(addDays(d, 1), "00:00", tz).getTime(); return <div key={d} className={d === today ? "today" : ""}><button className="btn quiet sm" onClick={() => go(d, "day")}>{fmtDay(d)}</button>

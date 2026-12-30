@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Mark } from "./motion.tsx";
 import { calcTotals, lineTotal, money, type JobStatus, type LineItem } from "../../shared/core.ts";
 
 export type Obj = Record<string, any>;
@@ -59,7 +60,7 @@ export const F = ({ label, children }: { label: string; children: ReactNode }) =
 export const Check = ({ label, checked, onChange }: { label: ReactNode; checked: boolean; onChange: (v: boolean) => void }) =>
   <label className="c"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span>{label}</span></label>;
 export const Err = ({ children }: { children: ReactNode }) => (children ? <p className="note red" role="alert">{children}</p> : null);
-export const Loading = ({ error }: { error?: Error | null }) => <div className="empty" role="status">{error ? error.message : "Loading…"}</div>;
+export const Loading = ({ error }: { error?: Error | null }) => <div className={`empty ${error ? "" : "load"}`} role="status">{error ? error.message : <><Mark size={44} loop /><span>Loading…</span></>}</div>;
 
 export function Modal({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);

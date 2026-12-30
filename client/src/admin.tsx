@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { dayIn, fmtDay, fmtTime, money, zoned, addDays } from "../../shared/core.ts";
+import { Count } from "./motion.tsx";
 import { api, Check, CopyLink, Err, F, Foot, JobTag, Loading, Modal, Money, onSubmit, place, useAction, useApi, useSession, type Obj } from "./lib.tsx";
 
 const monthName = (m: string, long = false) => fmtDay(`${m}-01`, long ? { month: "long", year: "numeric" } : { month: "short" });
@@ -13,7 +14,7 @@ export function MonthBars({ data }: { data: { month: string; amount: number }[] 
   return <div className="stack"><div className="chart"><svg viewBox={`0 0 ${W} ${H}`} role="group" aria-label="Payments received by month">
     {[0, 0.5, 1].map((k) => <g key={k}><line x1={L} x2={W} y1={y(top * k)} y2={y(top * k)} stroke="var(--line)" /><text x={L - 8} y={y(top * k) + 4} textAnchor="end">{short(top * k)}</text></g>)}
     {data.map((d, i) => { const x = L + slot * i + (slot - w) / 2, h = y(0) - y(d.amount), r = Math.min(4, h); return <g key={d.month} tabIndex={0} role="img" aria-label={`${monthName(d.month, true)}: ${money(d.amount)}`} onMouseEnter={() => setHit(i)} onMouseLeave={() => setHit(null)} onFocus={() => setHit(i)} onBlur={() => setHit(null)}>
-      <rect x={L + slot * i} y={T} width={slot} height={H - T - B} fill="transparent" />{h > 0 && <path className="bar" d={`M${x} ${y(0)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z`} />}<text x={x + w / 2} y={H - 6} textAnchor="middle">{monthName(d.month)}</text></g>; })}</svg>
+      <rect x={L + slot * i} y={T} width={slot} height={H - T - B} fill="transparent" />{h > 0 && <path className="bar" style={{ animationDelay: `${i * 35}ms` }} d={`M${x} ${y(0)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z`} />}<text x={x + w / 2} y={H - 6} textAnchor="middle">{monthName(d.month)}</text></g>; })}</svg>
     {hit !== null && <div className="tip" style={{ left: `${((L + slot * (hit + 0.5)) / W) * 100}%`, top: `${(y(data[hit].amount) / H) * 100}%`, marginTop: -6 }}>{monthName(data[hit].month, true)}: <b>{money(data[hit].amount)}</b></div>}</div>
     <details><summary>Show as table</summary><table><tbody>{data.map((d) => <tr key={d.month}><td>{monthName(d.month, true)}</td><td className="r">{money(d.amount)}</td></tr>)}</tbody></table></details></div>;
 }
@@ -33,7 +34,7 @@ export function Home() {
     {todo.some(([n]) => n) && <nav className="todo" aria-label="Needs attention">{todo.filter(([n]) => n).map(([n, l, to]) => <Link key={l} to={to}><b>{n}</b>{l}</Link>)}</nav>}
     {user.role === "owner" && <Setup />}
     <div className="card flush"><div className="hd"><h2>{office ? "Today's jobs" : "Your jobs today"}</h2><Link to="/schedule">Open schedule</Link></div>{!list ? <Loading error={error} /> : !list.length ? <div className="empty">Nothing scheduled today.</div> : <div className="scroll"><table><tbody>{list.map((j) => <tr key={j.id}><td className="num" style={{ whiteSpace: "nowrap" }}>{fmtTime(j.start_at, tz)}</td><td><Link to={`/jobs/${j.id}`}>{j.title}</Link><div className="muted small">{[j.customer_name, place(j.address)].filter(Boolean).join(", ")}</div></td><td>{j.techs.map((x: Obj) => x.name).join(", ") || <span className="tag amber">Unassigned</span>}</td><td className="r"><JobTag status={j.status} /></td></tr>)}</tbody></table></div>}</div>
-    {r && <><div className="stats"><div><b>{money(r.collected)}</b>collected this month</div><div><b>{money(r.open.owed)}</b>owed to you</div><div><b className={r.open.overdue ? "err" : ""}>{money(r.open.overdue)}</b>overdue</div><div><b>{money(r.estimates.waiting_value)}</b>in this month's open estimates</div></div>
+    {r && <><div className="stats"><div><b><Count value={r.collected} /></b>collected this month</div><div><b><Count value={r.open.owed} /></b>owed to you</div><div><b className={r.open.overdue ? "err" : ""}><Count value={r.open.overdue} /></b>overdue</div><div><b><Count value={r.estimates.waiting_value} /></b>in this month's open estimates</div></div>
       <div className="card"><h2>Payments received</h2><MonthBars data={r.months} /></div></>}</div>;
 }
 
@@ -41,7 +42,7 @@ export function Reports() {
   const { s: { company } } = useSession(); const today = dayIn(new Date(), company.timezone); const [f, setF] = useState({ from: `${today.slice(0, 8)}01`, to: today }); const { data: r, error } = useApi<Obj>(`/reports?from=${f.from}&to=${f.to}`);
   const decided = r ? r.estimates.approved + r.estimates.declined : 0; const margin = r ? r.jobs.revenue - r.jobs.cost : 0;
   return <div className="page"><div className="top"><h1>Reports</h1><div className="row"><input type="date" aria-label="From" style={{ width: 160 }} value={f.from} max={f.to} onChange={(e) => e.target.value && setF({ ...f, from: e.target.value })} />to<input type="date" aria-label="To" style={{ width: 160 }} value={f.to} min={f.from} onChange={(e) => e.target.value && setF({ ...f, to: e.target.value })} /></div></div>
-    {!r ? <Loading error={error} /> : <><div className="stats"><div><b>{money(r.collected)}</b>collected</div><div><b>{r.jobs.completed}</b>jobs finished</div><div><b>{money(r.jobs.completed ? Math.round(r.jobs.revenue / r.jobs.completed) : 0)}</b>average job, before tax</div><div><b>{money(margin)}</b>job margin{r.jobs.revenue > 0 && `, ${Math.round((margin / r.jobs.revenue) * 100)}%`}</div><div><b>{decided ? `${Math.round((r.estimates.approved / decided) * 100)}%` : "None yet"}</b>estimates won</div></div>
+    {!r ? <Loading error={error} /> : <><div className="stats"><div><b><Count value={r.collected} /></b>collected</div><div><b><Count value={r.jobs.completed} format={String} /></b>jobs finished</div><div><b>{money(r.jobs.completed ? Math.round(r.jobs.revenue / r.jobs.completed) : 0)}</b>average job, before tax</div><div><b><Count value={margin} /></b>job margin{r.jobs.revenue > 0 && `, ${Math.round((margin / r.jobs.revenue) * 100)}%`}</div><div><b>{decided ? `${Math.round((r.estimates.approved / decided) * 100)}%` : "None yet"}</b>estimates won</div></div>
       <div className="card flush"><div className="hd"><h2>Finished work by team member</h2></div>{r.team.length ? <div className="scroll"><table><thead><tr><th>Name</th><th className="r">Jobs</th><th className="r">Hours on site</th><th className="r">Revenue</th></tr></thead><tbody>{r.team.map((t: Obj) => <tr key={t.id}><td><i className="dot" style={{ background: t.color }} />{t.name}</td><td className="r">{t.jobs}</td><td className="r">{(t.hours ?? 0).toFixed(1)}</td><td className="r">{money(Math.round(t.revenue))}</td></tr>)}</tbody></table></div> : <div className="empty">No finished jobs in these dates.</div>}</div>
       <div className="card"><h2>Payments received, last 12 months</h2><MonthBars data={r.months} /></div><p className="muted small">Revenue is before tax and after discounts, and is split evenly when a crew shares a job.</p></>}</div>;
 }
